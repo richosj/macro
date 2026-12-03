@@ -1,0 +1,8 @@
+/captures/
+/profiles/
+/rules/
+/failures/
+/adb-path.txt
+*.tmp
+*.user
+*.pdb
