@@ -68,6 +68,7 @@ internal sealed class MainWindow : Form
     public MainWindow(AdbDevice device = null)
     {
         Device = device;
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Text = Device == null ? "ScreenRule — PC 창 테스트" : "ScreenRule — " + Device.Caption;
         WindowState = FormWindowState.Normal;
         StartPosition = FormStartPosition.CenterScreen;
@@ -176,21 +177,28 @@ internal sealed class MainWindow : Form
         }
         else
         {
-            var panel = Rows(54,37,49,48,48,31,-1,32);
+            var panel = Rows(87,48,59,56,47,35,-1,35);
             panel.Padding = new Padding(18);
-            panel.Controls.Add(SectionTitle(Device.Caption + " · LD 녹화로 자동사냥"),0,0);
-            panel.Controls.Add(GuideText("귀환 → 마을 확인 → 구매 녹화 → 구매 완료 확인 → 이동 녹화 → PK·소모품 감시"),0,1);
-            panel.Controls.Add(GuideButtons(Primary("이미지·동작 키 설정", () => EditCombat("이미지·동작 키 설정",true)), ActionButton("대상 LD 창 선택", SelectLdHost)),0,2);
-            panel.Controls.Add(GuideButtons(Caption("이 LD 사냥터 수"),routeLimit,Caption("고정 사냥터"),huntingArea,
-                ActionButton("빠진 설정 확인", () =>
-                {
-                    LoadSharedImages(plan,true);
-                    using (var review = new LdSignalWatcher(plan)) { }
-                    SetStatus("필수 이미지를 확인했어요. 실제 LD에서 단축키 수신은 별도로 확인하세요.",true);
-                })),0,3);
-            panel.Controls.Add(runRow,0,4);
-            panel.Controls.Add(GuideText("실행 기록 · 실제 입력은 선택한 LD 창으로만 키를 보냅니다."),0,5);
+            var header = Rows(-1,31);
+            header.BackColor = Color.FromArgb(17,32,54);
+            header.Padding = new Padding(18,5,10,6);
+            header.Controls.Add(new Label { Text = "ScreenRule / " + Device.Caption, Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft, Font = new Font(Font.FontFamily,19F,FontStyle.Bold), ForeColor = Color.White },0,0);
+            header.Controls.Add(new Label { Text = "LD 녹화 재생     ·     화면을 감지하고 등록한 키만 전송합니다.", Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft, ForeColor = Color.FromArgb(151,232,222) },0,1);
+            panel.Controls.Add(header,0,0);
+            panel.Controls.Add(GuideText("귀환   →   마을 확인   →   물약 구매   →   구매 확인   →   사냥터 복귀   →   감시"),0,1);
+            panel.Controls.Add(DashboardRow("01   설정", Primary("이미지·동작 키 설정", () => EditCombat("이미지·동작 키 설정",true)),
+                ActionButton("대상 LD 창 선택", SelectLdHost), ActionButton("빠진 설정 확인", () => EditCombat("이미지·동작 키 설정",true,true))),0,2);
+            panel.Controls.Add(DashboardRow("02   사냥터", Caption("사용 개수"),routeLimit,Caption("고정 사냥터"),huntingArea),0,3);
+            var runActions = runRow.Controls.Cast<Control>().ToArray();
+            panel.Controls.Add(DashboardRow("03   실행",runActions),0,4);
+            panel.Controls.Add(GuideText("실행 기록"),0,5);
+            log.BorderStyle = BorderStyle.FixedSingle;
+            log.BackColor = Color.FromArgb(252,253,255);
             panel.Controls.Add(log,0,6);
+            status.Padding = new Padding(9,0,0,0);
+            status.BackColor = Color.FromArgb(232,241,250);
             panel.Controls.Add(status,0,7);
             Controls.Add(panel);
         }
@@ -308,7 +316,7 @@ internal sealed class MainWindow : Form
 
     private void EditCombat() { EditCombat("자동 귀환"); }
 
-    private void EditCombat(string startPage, bool focused = false)
+    private void EditCombat(string startPage, bool focused = false, bool checkWorkbench = false)
     {
         var codec = LdPlan.Codec();
         var editing = codec.Deserialize<LdPlan>(codec.Serialize(plan));
@@ -320,7 +328,7 @@ internal sealed class MainWindow : Form
             string path = Path.Combine(DataFolder("images"), "공통-" + Guid.NewGuid().ToString("N") + ".png");
             WritePng(bitmap, path);
             return Path.Combine("images", Path.GetFileName(path));
-        }, Device == null ? null : new Func<CancellationToken, Task<Bitmap>>(Device.Capture), startPage == "판정 이미지 등록", startPage, focused))
+        }, Device == null ? null : new Func<CancellationToken, Task<Bitmap>>(Device.Capture), startPage == "판정 이미지 등록", startPage, focused, Device == null ? null : new Func<string,Task>(TestOneLdKey), checkWorkbench))
         {
             if (dialog.ShowDialog(TopLevelControl) != DialogResult.OK) return;
             SaveSharedEdits(before,editing);
@@ -338,6 +346,20 @@ internal sealed class MainWindow : Form
 
     private static Label GuideText(string text) { return new Label { Text = text, Dock = DockStyle.Fill,
         TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true }; }
+
+    private static Control DashboardRow(string title,params Control[] controls)
+    {
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
+            BackColor = Color.White, Margin = new Padding(3,2,3,4), Padding = new Padding(10,4,8,0) };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,106));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        layout.Controls.Add(new Label { Text = title, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
+            ForeColor = Color.FromArgb(29,58,86) },0,0);
+        var buttons = GuideButtons(controls);
+        buttons.Padding = new Padding(0,1,0,0);
+        layout.Controls.Add(buttons,1,0);
+        return layout;
+    }
 
     private static FlowLayoutPanel GuideButtons(params Control[] controls)
     {
@@ -702,6 +724,18 @@ internal sealed class MainWindow : Form
     private static readonly HashSet<IntPtr> ActiveLdWindows = new HashSet<IntPtr>();
     private IntPtr ldWindow;
     private uint ldPid;
+    private async Task TestOneLdKey(string key)
+    {
+        if (work != null || ActiveLdWindows.Contains(ldWindow))
+            throw new InvalidOperationException("자동 실행을 중지한 뒤 키를 시험하세요.");
+        if (ldPid == 0 || LdHostKey.VerifiedProcess(ldWindow) != ldPid)
+            throw new InvalidOperationException("메인 화면에서 ‘대상 LD 창 선택’을 먼저 하세요.");
+        var target = ldWindow;
+        if (!ActiveLdWindows.Add(target)) throw new InvalidOperationException("이 LD에서 다른 작업이 실행 중이에요.");
+        try { await LdHostKey.Send(target,ldPid,key,CancellationToken.None); }
+        finally { ActiveLdWindows.Remove(target); }
+    }
+
     private void SelectLdHost()
     {
         var choices = Desktop.Windows(Handle).Where(w => LdHostKey.VerifiedProcess(w.Handle) != 0).ToArray();
@@ -758,6 +792,7 @@ internal sealed class MainWindow : Form
             int misses = 0;
             while (!dry && !token.IsCancellationRequested && watcher.Cycle.State != LdSignalCycle.Stage.Halt)
             {
+                await watcher.WaitForNextFrame(token);
                 Bitmap shot = null;
                 try { shot = await Device.Capture(token); }
                 catch (InvalidOperationException error)

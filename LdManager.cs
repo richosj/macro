@@ -25,6 +25,7 @@ internal sealed class LdManager : Form
     {
         Text = "ScreenRule — LD 자동화";
         StartPosition = FormStartPosition.CenterScreen;
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); BackColor = Color.FromArgb(244,248,252);
         ClientSize = new Size(1220, 810);
         MinimumSize = new Size(960, 675);
         Font = new Font("Malgun Gothic", 9F);
@@ -56,6 +57,7 @@ internal sealed class LdManager : Form
                 index.Value = new AdbDevice(adb.Text, 0, (string)devices.SelectedItem).DefaultIndex;
         };
         remove.Click += (sender, args) => RemoveSelected();
+        tools.BackColor = Color.White;
         tools.Controls.AddRange(new Control[] { choose, adb, refresh, devices, Caption("LD 번호"), index, add, remove });
         layout.Controls.Add(tools, 0, 0);
         var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2 };

@@ -22,7 +22,7 @@ internal sealed class CombatEditor : Form
     private readonly Label status = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
 
     public CombatEditor(LdPlan plan, Bitmap frame, string imageFolder, Func<Bitmap, string> storeImage,
-        Func<CancellationToken, Task<Bitmap>> captureLd = null, bool openImages = false, string startPage = null, bool focused = false)
+        Func<CancellationToken, Task<Bitmap>> captureLd = null, bool openImages = false, string startPage = null, bool focused = false, Func<string,Task> testKey = null, bool checkWorkbench = false)
     {
         this.plan = plan;
         this.focused = focused;
@@ -30,6 +30,7 @@ internal sealed class CombatEditor : Form
         this.imageFolder = imageFolder;
         this.storeImage = storeImage;
         this.captureLd = captureLd;
+        this.testKey = testKey;
         plan.NormalizeRoutes();
         settings = plan.Combat;
         if (settings.Slots == null || settings.Slots.Length != 8) settings.Slots = new ScreenPoint[8];
@@ -54,6 +55,30 @@ internal sealed class CombatEditor : Form
         CancelButton = cancel;
         body.Controls.Add(buttons, 0, 2);
         Controls.Add(body);
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        BackColor = Color.FromArgb(244,248,252);
+        save.FlatStyle = FlatStyle.Flat;
+        save.FlatAppearance.BorderSize = 0;
+        save.BackColor = Color.FromArgb(24,90,154);
+        save.ForeColor = Color.White;
+        save.Padding = new Padding(8,0,8,0);
+        status.Padding = new Padding(8,0,0,0);
+        if (focused && startPage == "이미지·동작 키 설정")
+        {
+            Text = startPage;
+            ClientSize = new Size(1110,700);
+            MinimumSize = new Size(930,560);
+            workPreview = new Preview();
+            var content = BuildSignalPage(sections);
+            content.Parent.Controls.Remove(content);
+            body.Controls.Remove(sections);
+            sections.Dispose();
+            content.BackColor = Color.White;
+            body.Controls.Add(BuildWorkbench(content),0,0);
+            if (checkWorkbench) Shown += (s,e) => CheckWorkbench();
+            status.Text = "캡처한 이미지와 지정한 키는 저장 후 적용됩니다.";
+            return;
+        }
 
         var capture = Page(sections, "판정 이미지 등록");
         Add(capture, LabelFor("등록한 판정 이미지는 모든 LD가 공유합니다. 현재 LD는 캡처 화면만 제공해요."));
@@ -289,47 +314,6 @@ internal sealed class CombatEditor : Form
         Add(tests, LabelFor("설정 점검과 모의 검증은 LD에 입력을 보내지 않습니다."));
         Add(tests, Button("설정 점검", CheckSettings), Button("흐름 미리보기", ShowFlow),
             Button("이미지 없이 모의 검증", () => { using (var simulator = new HuntSimulation()) simulator.ShowDialog(this); }));
-        if (focused && startPage == "이미지·동작 키 설정")
-        {
-            var native = Page(sections, "이미지·동작 키 설정");
-            var keys = plan.SignalKeys;
-            Add(native, LabelFor("이미지가 필요한 줄에서 ‘캡처·자르기’를 누르세요. 키 칸은 클릭한 뒤 LD에 설정한 키를 누르세요."));
-            Add(native, LabelFor("이미지는 모든 LD가 공유하고, 이 화면의 키와 체크 옵션은 현재 LD만 저장합니다."));
-            Add(native, LabelFor("시작하면 마을로 귀환", 156), SignalKey("귀환 키", keys.Return, v => keys.Return = v));
-            ImageField(native, "마을 도착", () => settings.TownImage, p => settings.TownImage = p, after:
-                new Control[] { SignalKey("구매 재생 키", keys.Purchase, v => keys.Purchase = v) });
-            Add(native, LabelFor("구매 완료를 확인한 뒤 아래에서 선택한 사냥터의 이동 재생 키를 보냅니다."));
-            ImageField(native, "물약 구매 완료", () => settings.BoughtImage, p => settings.BoughtImage = p);
-            var signalRandom = Toggle("등록한 사냥터 랜덤 순환", keys.Random, v => keys.Random = v);
-            Add(native, signalRandom, LabelFor("고정 선택: 사냥터 " + plan.Route + "번"));
-            for (int i = 0; i < plan.AvailableRoutes; i++)
-            {
-                int n = i;
-                ImageField(native, "사냥터 " + (n+1) + " 도착", () => settings.HuntImages[n], p => settings.HuntImages[n] = p,
-                    after: new Control[] { SignalKey("이동 재생 키", keys.Routes[n], v => keys.Routes[n] = v) });
-                var row = native.Controls[native.Controls.Count - 1];
-                if (n + 1 != plan.Route)
-                {
-                    row.Visible = signalRandom.Checked;
-                    signalRandom.CheckedChanged += (s,e) => row.Visible = signalRandom.Checked;
-                }
-            }
-            Add(native, Toggle("사냥 중 PK면 귀환", keys.WatchPk, v => keys.WatchPk = v),
-                Toggle("이동 중 PK면 녹화 중지 후 귀환", keys.Guard, v => keys.Guard = v));
-            ImageField(native, "PK 판정", () => settings.PkImage, p => settings.PkImage = p, after:
-                new Control[] { SignalKey("녹화 중지 키", keys.Stop, v => keys.Stop = v) });
-            Add(native, LabelFor("이동 중 PK로 귀환하면 물약은 다시 사지 않고, 대기 후 이동 녹화만 다시 재생합니다."),
-                LabelFor("대기(초)"), Number(keys.RetrySeconds, 60, 120, v => keys.RetrySeconds = v));
-            ImageField(native, "물약 소진", () => settings.PotionImage, p => settings.PotionImage = p, after:
-                new Control[] { Toggle("감시 → 귀환", keys.WatchPotion, v => keys.WatchPotion = v) });
-            foreach (var item in settings.SupplyItems())
-            {
-                var option = item.Value;
-                ImageField(native, item.Key + " 소진", () => option.EmptyImage, p => option.EmptyImage = p, after:
-                    new Control[] { Toggle("감시 → 귀환", option.Enabled, v => option.Enabled = v) });
-            }
-        }
-
         if (startPage != null)
         {
             var chosen = sections.TabPages.Cast<TabPage>().FirstOrDefault(tab => tab.Text == startPage);
@@ -349,6 +333,194 @@ internal sealed class CombatEditor : Form
             }
         }
         status.Text = "선택한 항목을 설정한 뒤 ‘저장’을 누르세요.";
+    }
+
+    private Preview workPreview;
+    private Label workHeading, workResult;
+    private Action<Rectangle> applyCrop;
+    private Control selectedImageRow;
+    private Func<string> selectedReference;
+    private string selectedImageTitle;
+    private readonly Dictionary<string,Control> workFields = new Dictionary<string,Control>();
+    private readonly Func<string,Task> testKey;
+
+    private Control BuildWorkbench(FlowLayoutPanel list)
+    {
+        var workbench = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(2) };
+        workbench.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,445));
+        workbench.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        list.BackColor = Color.White;
+        workbench.Controls.Add(list,0,0);
+        var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(8), BackColor = Color.White };
+        right.RowStyles.Add(new RowStyle(SizeType.Absolute,36));
+        right.RowStyles.Add(new RowStyle(SizeType.Absolute,40));
+        right.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        right.RowStyles.Add(new RowStyle(SizeType.Absolute,35));
+        workHeading = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Text = "오른쪽 화면에서 바로 자르기",
+            ForeColor = Color.FromArgb(26,64,91), Font = new Font(Font.FontFamily,12F,FontStyle.Bold) };
+        workResult = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, Text = "왼쪽에서 등록할 항목을 고르세요." };
+        var tools = Row();
+        var recapture = Button("새로 캡처", () => { });
+        recapture.Name = "WorkbenchCapture";
+        recapture.Click += async (s,e) => await CaptureWorkbench();
+        var check = Button("현재 화면에서 찾아보기", () => { });
+        check.Name = "WorkbenchFind";
+        check.Click += async (s,e) => await FindWorkbenchImage();
+        tools.Controls.AddRange(new Control[] { recapture,check });
+        right.Controls.Add(workHeading,0,0);
+        tools.Controls.Add(Button("빠진 설정 확인",CheckWorkbench));
+        right.Controls.Add(tools,0,1);
+        workPreview.Dock = DockStyle.Fill;
+        workPreview.Name = "WorkbenchPreview";
+        workPreview.EmptyMessage = "왼쪽에서 이미지 항목을 고르거나 새로 캡처하세요.";
+        workPreview.SelectionAllowed = false;
+        workPreview.AreaSelected += rect =>
+        {
+            if (applyCrop == null) return;
+            Try(() => applyCrop(rect));
+        };
+        right.Controls.Add(workPreview,0,2);
+        right.Controls.Add(workResult,0,3);
+        workbench.Controls.Add(right,1,0);
+        return workbench;
+    }
+
+    private async Task<bool> CaptureWorkbench()
+    {
+        if (workPreview == null) return false;
+        var shot = await FreshScreenshot("LD 화면");
+        if (shot == null) { if (!IsDisposed) workResult.Text = status.Text; return false; }
+        if (IsDisposed || Disposing) { shot.Dispose(); return false; }
+        workPreview.HitBounds = Rectangle.Empty;
+        workPreview.Detected = false;
+        workPreview.UpdateFrame(shot);
+        workPreview.SelectionAllowed = applyCrop != null;
+        workResult.Text = applyCrop == null ? "왼쪽에서 등록할 항목을 고르세요." : "필요한 부분을 드래그하세요. 같은 화면에서 다른 항목도 자를 수 있어요.";
+        return true;
+    }
+
+    private async Task SelectWorkbenchImage(string title, Control row, Func<string> get, Action<Bitmap> apply)
+    {
+        if (selectedImageRow != null) selectedImageRow.BackColor = Color.FromArgb(244,248,252);
+        selectedImageRow = row;
+        row.BackColor = Color.FromArgb(223,243,249);
+        selectedImageTitle = title;
+        selectedReference = get;
+        workHeading.Text = title + " · 화면에서 드래그";
+        workPreview.HitBounds = Rectangle.Empty;
+        workPreview.Detected = false;
+        applyCrop = rect =>
+        {
+            using (var cropped = workPreview.Frame.Clone(rect,PixelFormat.Format32bppArgb)) apply(cropped);
+            workPreview.HitBounds = Rectangle.Empty;
+            workPreview.Invalidate();
+            workResult.Text = title + " 이미지 연결됨 · 찾아보기로 감지를 확인하거나 저장하세요.";
+        };
+        if (workPreview.Frame == null) await CaptureWorkbench();
+        else
+        {
+            workPreview.SelectionAllowed = true;
+            workPreview.Invalidate();
+            workResult.Text = "이 캡처에서 자르세요. 다른 장면이면 ‘새로 캡처’를 누르세요.";
+        }
+    }
+
+    private async Task FindWorkbenchImage()
+    {
+        if (selectedReference == null) { workResult.Text = "먼저 왼쪽에서 판정 항목을 고르세요."; return; }
+        string path = CombatOptions.ImagePath(selectedReference());
+        if (!File.Exists(path)) { workResult.Text = selectedImageTitle + " 이미지를 먼저 등록하세요."; return; }
+        if (!await CaptureWorkbench()) return;
+        Enabled = false;
+        try
+        {
+            using (var shot = new Bitmap(workPreview.Frame))
+            using (var image = new Bitmap(path))
+            using (var matcher = new TemplateMatcher(image,settings.MatchMultipleScales))
+            {
+                var area = new Rectangle(Point.Empty,shot.Size);
+                var hit = await Task.Run(() => matcher.Find(shot,area,() => false));
+                if (IsDisposed || Disposing) return;
+                workPreview.HitBounds = hit.Bounds;
+                workPreview.Detected = hit.Score >= settings.ImageThreshold;
+                workPreview.Invalidate();
+                workResult.Text = String.Format("{0}: {1} · {2:F1}% / 기준 {3}%", selectedImageTitle,
+                    workPreview.Detected ? "찾았어요" : "못 찾았어요",hit.Score,settings.ImageThreshold);
+            }
+        }
+        catch (Exception error) { if (!IsDisposed) workResult.Text = error.Message; }
+        finally { if (!IsDisposed && !Disposing) Enabled = true; }
+    }
+
+    private void CheckWorkbench()
+    {
+        try
+        {
+            using (var watcher = new LdSignalWatcher(plan)) { }
+            status.Text = "필수 설정이 등록됐어요. 실제 감지는 ‘현재 화면에서 찾아보기’로 확인하세요.";
+        }
+        catch (Exception error)
+        {
+            status.Text = error.Message;
+            var field = workFields.OrderByDescending(item => item.Key.Length)
+                .FirstOrDefault(item => error.Message.StartsWith(item.Key,StringComparison.Ordinal) && item.Value.Visible).Value;
+            if (field != null) { field.Focus(); }
+        }
+    }
+
+    private FlowLayoutPanel BuildSignalPage(TabControl sections)
+    {
+        var native = Page(sections, "이미지·동작 키 설정");
+        var keys = plan.SignalKeys;
+        if (settings.TransformScroll == null) settings.TransformScroll = new SupplyCheck(); if (settings.Arrows == null) settings.Arrows = new SupplyCheck(); if (settings.OtherSupply == null) settings.OtherSupply = new SupplyCheck();
+        Add(native, LabelFor("항목 선택 → 오른쪽에서 드래그 → 저장"));
+        Add(native, LabelFor("이미지는 공통 · 키는 현재 LD만"));
+        Add(native, LabelFor("시작하면 마을로 귀환", 156), SignalKey("귀환 키", keys.Return, v => keys.Return = v));
+        ImageField(native, "마을 도착", () => settings.TownImage, p => settings.TownImage = p, after:
+            new Control[] { SignalKey("구매 재생 키", keys.Purchase, v => keys.Purchase = v) });
+        Add(native, LabelFor("구매 완료를 확인하면 사냥터 이동 키를 보냅니다."));
+        ImageField(native, "물약 구매 완료", () => settings.BoughtImage, p => settings.BoughtImage = p);
+        var signalRandom = Toggle("등록한 사냥터 랜덤 순환", keys.Random, v => keys.Random = v);
+        Add(native, signalRandom, LabelFor("고정 선택: 사냥터 " + plan.Route + "번"));
+        for (int i = 0; i < plan.AvailableRoutes; i++)
+        {
+            int n = i;
+            ImageField(native, "사냥터 " + (n+1) + " 도착", () => settings.HuntImages[n], p => settings.HuntImages[n] = p,
+                after: new Control[] { SignalKey("이동 재생 키", keys.Routes[n], v => keys.Routes[n] = v) });
+            var row = native.Controls[native.Controls.Count - 1];
+            if (n + 1 != plan.Route)
+            {
+                row.Visible = signalRandom.Checked;
+                signalRandom.CheckedChanged += (s,e) => row.Visible = signalRandom.Checked;
+            }
+        }
+        var watchPk = Toggle("사냥 중 PK면 귀환", keys.WatchPk, v => keys.WatchPk = v);
+        Add(native, watchPk);
+        var guard = Toggle("이동 중 PK면 녹화 중지 후 귀환", keys.Guard, v => keys.Guard = v);
+        Add(native,guard);
+        ImageField(native, "PK 판정", () => settings.PkImage, p => settings.PkImage = p, after:
+            new Control[] { SignalKey("녹화 중지 키", keys.Stop, v => keys.Stop = v) });
+        var pkRow = native.Controls[native.Controls.Count - 1];
+        Action updatePk = () => pkRow.Visible = watchPk.Checked || guard.Checked; watchPk.CheckedChanged += (s,e) => updatePk(); guard.CheckedChanged += (s,e) => updatePk(); updatePk();
+        Add(native, LabelFor("PK 귀환 후 이동 재시도"),
+            LabelFor("대기(초)"), Number(keys.RetrySeconds, 60, 120, v => keys.RetrySeconds = v));
+        var watchPotion = Toggle("물약 소진 감시 → 귀환", keys.WatchPotion, v => keys.WatchPotion = v);
+        Add(native,watchPotion);
+        ImageField(native, "물약 소진", () => settings.PotionImage, p => settings.PotionImage = p);
+        var potionRow = native.Controls[native.Controls.Count - 1];
+        watchPotion.CheckedChanged += (s,e) => potionRow.Visible = watchPotion.Checked; potionRow.Visible = watchPotion.Checked;
+
+        foreach (var item in settings.SupplyItems())
+        {
+            var option = item.Value;
+            var watch = Toggle(item.Key + " 소진 감시 → 귀환",option.Enabled,v => option.Enabled = v);
+            Add(native,watch);
+            ImageField(native,item.Key + " 소진",() => option.EmptyImage,p => option.EmptyImage = p);
+            var row = native.Controls[native.Controls.Count - 1];
+            watch.CheckedChanged += (s,e) => row.Visible = watch.Checked; row.Visible = watch.Checked;
+
+        }
+        return native;
     }
 
     private void EditPurchaseClicks(Label summary)
@@ -535,6 +707,22 @@ internal sealed class CombatEditor : Form
         var group = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(5,0,0,0) };
         group.Controls.Add(LabelFor(title));
         group.Controls.Add(box);
+        if (testKey != null && workPreview != null)
+        {
+            var send = Button("한 번 시험", () => { });
+            send.AccessibleName = title + " 한 번 시험";
+            send.Click += async (s,e) =>
+            {
+                if (!LdHostKey.Supported(box.Text)) { status.Text = title + "를 먼저 지정하세요."; box.Focus(); return; }
+                var key = box.Text;
+                Enabled = false;
+                try { await testKey(key); if (!IsDisposed) status.Text = key + " 신호를 한 번 보냈어요. LD 동작을 확인하세요."; }
+                catch (Exception error) { if (!IsDisposed) status.Text = error.Message; }
+                finally { if (!IsDisposed && !Disposing) Enabled = true; }
+            };
+            group.Controls.Add(send);
+        }
+        workFields[title.Replace(" 키","")] = box; if (title == "구매 재생 키") workFields["물약 구매 재생"] = box;
         return group;
     }
 
@@ -548,6 +736,7 @@ internal sealed class CombatEditor : Form
             string path = CombatOptions.ImagePath(get());
             value.Text = String.IsNullOrWhiteSpace(path) ? "미등록" : File.Exists(path) ? "등록됨" : "파일 없음";
             if (picture.Image != null) { picture.Image.Dispose(); picture.Image = null; }
+            value.ForeColor = File.Exists(path) ? Color.FromArgb(20,107,87) : Color.FromArgb(87,105,124);
             if (!File.Exists(path)) return;
             try { using (var original = new Bitmap(path)) picture.Image = new Bitmap(original, 96, 56); }
             catch (ArgumentException) { value.Text = "이미지를 열 수 없음"; }
@@ -573,8 +762,27 @@ internal sealed class CombatEditor : Form
                 if (files != null && files.Length == 1) open(files[0]);
             };
         }
+        if (workPreview != null)
+        {
+            var select = new Button { Text = title, Name = title, Width = 138, Height = 29, TextAlign = ContentAlignment.MiddleLeft };
+            var compact = new FlowLayoutPanel { Width = 404, AutoSize = true, FlowDirection = FlowDirection.TopDown,
+                WrapContents = false, BackColor = Color.FromArgb(244,248,252), Padding = new Padding(5,1,5,1) };
+            value.Width = 78;
+            Add(compact, select,picture,value,Button("지우기",() => { set(null); refresh(); status.Text = title + " 연결을 지웠어요."; }));
+            if (after != null && after.Length > 0) Add(compact,after);
+            parent.Controls.Add(compact);
+            workFields[title] = select; if (title == "물약 구매 완료") workFields["구매 완료"] = select;
+            select.Click += async (s,e) =>
+            {
+                try { await SelectWorkbenchImage(title,compact,get,apply); }
+                catch (Exception error) { if (!IsDisposed) status.Text = error.Message; }
+            };
+            refresh();
+            return;
+        }
         var live = new Button { Text = focused ? "캡처·자르기" : "LD 캡처·자르기", AutoSize = true, AccessibleName = title + " LD 캡처·자르기" };
         live.Enabled = captureLd != null;
+        if (focused) { live.FlatStyle = FlatStyle.Flat; live.FlatAppearance.BorderColor = Color.FromArgb(173,208,223); live.BackColor = Color.FromArgb(239,250,252); }
         live.Click += async (sender, args) =>
         {
             if (captureLd == null) return;
@@ -609,7 +817,9 @@ internal sealed class CombatEditor : Form
         }), KeepAdvanced(Button("기존 캡처에서 자르기", () => Pick(title + " 이미지 영역을 드래그하세요", new Size(12, 12),
             rectangle => { using (var cropped = frame.Clone(rectangle, PixelFormat.Format32bppArgb)) apply(cropped); }, null))),
             Button("지우기", () => { set(null); refresh(); status.Text = title + " 연결을 지웠습니다."; }));
-        if (after != null) parent.Controls[parent.Controls.Count - 1].Controls.AddRange(after);
+        var lastRow = parent.Controls[parent.Controls.Count - 1];
+        if (focused) { lastRow.BackColor = Color.FromArgb(244,248,252); lastRow.Padding = new Padding(6,2,5,2); lastRow.Margin = new Padding(3,3,3,4); }
+        if (after != null) lastRow.Controls.AddRange(after);
         refresh();
     }
 

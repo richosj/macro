@@ -76,6 +76,7 @@ internal sealed class LdSignalCycle
         this.keys = keys; this.routes = routes; this.buySeconds = buySeconds;
     }
     internal int Route { get { return current; } }
+    internal TimeSpan RetryRemaining(TimeSpan now) { return State == Stage.Retry && tries <= 3 && now < deadline ? deadline - now : TimeSpan.Zero; }
     private void Move(Stage next, TimeSpan now, int seconds)
     {
         State = next; deadline = now + TimeSpan.FromSeconds(seconds); stable = 0;
@@ -224,6 +225,7 @@ internal sealed class LdSignalWatcher : IDisposable
         return path;
     }
     internal LdSignalCycle Cycle { get { return cycle; } }
+    internal Task WaitForNextFrame(CancellationToken token) { return Task.Delay(cycle.RetryRemaining(clock.Elapsed), token); }
     internal async Task Tick(Bitmap frame, CancellationToken token, Func<string,Task> signal)
     {
         var state = cycle.State;
@@ -231,8 +233,19 @@ internal sealed class LdSignalWatcher : IDisposable
         {
             var pixels = new Lazy<TemplateMatcher.Pixels>(() => new TemplateMatcher.Pixels(frame));
             var area = new Rectangle(0,0,frame.Width,frame.Height);
-            Func<string,bool> hit = path => !String.IsNullOrEmpty(path) && cache.ContainsKey(path)
-                && cache[path].Find(pixels.Value, area, () => token.IsCancellationRequested).Score >= plan.Combat.ImageThreshold;
+            var found = new Dictionary<string,bool>(StringComparer.OrdinalIgnoreCase);
+            Func<string,bool> hit = path =>
+            {
+                TemplateMatcher pattern;
+                bool match;
+                if (String.IsNullOrEmpty(path) || !cache.TryGetValue(path,out pattern)) return false;
+                if (!found.TryGetValue(path,out match))
+                {
+                    match = pattern.Find(pixels.Value,area,() => token.IsCancellationRequested).Score >= plan.Combat.ImageThreshold;
+                    found.Add(path,match);
+                }
+                return match;
+            };
             return new[] {
                 (state == LdSignalCycle.Stage.Town || state == LdSignalCycle.Stage.Going || state == LdSignalCycle.Stage.Retry && keys.RetrySeconds > 0) && hit(plan.Combat.TownImage),
                 (state == LdSignalCycle.Stage.Town || state == LdSignalCycle.Stage.Buying) && hit(plan.Combat.BoughtImage),
