@@ -13,6 +13,7 @@ using System.Windows.Forms;
 internal sealed class CombatEditor : Form
 {
     private readonly LdPlan plan;
+    private readonly bool focused;
     private readonly CombatOptions settings;
     private readonly Bitmap frame;
     private readonly string imageFolder;
@@ -21,9 +22,10 @@ internal sealed class CombatEditor : Form
     private readonly Label status = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
 
     public CombatEditor(LdPlan plan, Bitmap frame, string imageFolder, Func<Bitmap, string> storeImage,
-        Func<CancellationToken, Task<Bitmap>> captureLd = null, bool openImages = false, string startPage = null)
+        Func<CancellationToken, Task<Bitmap>> captureLd = null, bool openImages = false, string startPage = null, bool focused = false)
     {
         this.plan = plan;
+        this.focused = focused;
         this.frame = frame;
         this.imageFolder = imageFolder;
         this.storeImage = storeImage;
@@ -46,7 +48,7 @@ internal sealed class CombatEditor : Form
         body.Controls.Add(sections, 0, 0);
         body.Controls.Add(status, 0, 1);
         var buttons = Row();
-        var save = Button("저장", () => DialogResult = DialogResult.OK);
+        var save = Button(focused ? "저장하고 닫기" : "저장", () => DialogResult = DialogResult.OK);
         var cancel = new Button { Text = "취소", DialogResult = DialogResult.Cancel, AutoSize = true };
         buttons.Controls.AddRange(new Control[] { save, cancel });
         CancelButton = cancel;
@@ -55,17 +57,19 @@ internal sealed class CombatEditor : Form
 
         var capture = Page(sections, "판정 이미지 등록");
         Add(capture, LabelFor("등록한 판정 이미지는 모든 LD가 공유합니다. 현재 LD는 캡처 화면만 제공해요."));
-        Add(capture, LabelFor("마우스를 놓으면 그 항목에 바로 들어갑니다. 다른 화면은 LD에서 띄운 뒤 다시 캡처하고, 마지막에 ‘저장’을 누르세요."));
-        ImageField(capture, "PK 감지", () => settings.PkImage, p => settings.PkImage = p);
+        Add(capture, LabelFor("LD에서 화면 띄우기 → 항목 옆 캡처·자르기 → 이미지 부분 드래그 → 저장"));
+
         ImageField(capture, "마을 도착", () => settings.TownImage, p => settings.TownImage = p);
-        ImageField(capture, "구매 완료", () => settings.BoughtImage, p => settings.BoughtImage = p);
+        ImageField(capture, "PK 감지", () => settings.PkImage, p => settings.PkImage = p);
+        ImageField(capture, "복귀 중 피격", () => settings.ReturnHitImage, p => settings.ReturnHitImage = p);
+        if (!focused) ImageField(capture, "구매 완료", () => settings.BoughtImage, p => settings.BoughtImage = p);
         ImageField(capture, "물약 소진", () => settings.PotionImage, p => settings.PotionImage = p);
         ImageField(capture, "사망 감지", () => settings.DeathImage, p => settings.DeathImage = p);
         ImageField(capture, "부활 버튼", () => settings.ReviveButton, p => settings.ReviveButton = p);
-        ImageField(capture, "사냥터 " + plan.Route + " 도착", () => settings.HuntImages[plan.Route - 1],
+        if (!focused) ImageField(capture, "사냥터 " + plan.Route + " 도착", () => settings.HuntImages[plan.Route - 1],
             p => settings.HuntImages[plan.Route - 1] = p);
-        ImageField(capture, "자동사냥 시작 버튼", () => settings.StartHuntButton, p => settings.StartHuntButton = p);
-        ImageField(capture, "자동사냥 진행 확인", () => settings.HuntingActiveImage, p => settings.HuntingActiveImage = p);
+        if (!focused) ImageField(capture, "자동사냥 시작 버튼", () => settings.StartHuntButton, p => settings.StartHuntButton = p);
+        if (!focused) ImageField(capture, "자동사냥 진행 확인", () => settings.HuntingActiveImage, p => settings.HuntingActiveImage = p);
 
         var heal = Page(sections, "자동 힐·물약");
         if (!openImages) sections.SelectedIndex = 1;
@@ -104,7 +108,8 @@ internal sealed class CombatEditor : Form
         }));
         Add(recording, recordingLabel);
         Add(recording, LabelFor("구매 완료 대기(초)"), Number(settings.PurchaseConfirmSeconds, 5, 180, v => settings.PurchaseConfirmSeconds = v));
-        Add(recording, LabelFor("마을 도착 PNG는 ‘자동 귀환’, 구매 완료 PNG는 ‘자동 힐·물약’에서 등록하세요."));
+        if (focused) ImageField(recording, "구매 완료 표시", () => settings.BoughtImage, p => settings.BoughtImage = p);
+        else Add(recording, LabelFor("마을 도착 PNG는 ‘자동 귀환’, 구매 완료 PNG는 ‘자동 힐·물약’에서 등록하세요."));
         Add(recording, LabelFor("확인이 안 되면 재구매·사냥터 복귀 없이 해당 LD를 멈춥니다."));
 
         var back = Page(sections, "자동 귀환");
@@ -161,15 +166,107 @@ internal sealed class CombatEditor : Form
         if (settings.OtherSupply == null) settings.OtherSupply = new SupplyCheck();
         foreach (var item in settings.SupplyItems()) AddSupply(supplies, item.Key, item.Value);
 
+        var protect = Page(sections, "복귀 보호");
+        Add(protect, LabelFor("사냥 중 사망 판정을 못 잡아도 마을 도착이 연속 확인되면 복귀합니다."));
+        Add(protect, Toggle("마을 도착만으로 복구", settings.WatchUnexpectedTown, v => settings.WatchUnexpectedTown = v),
+            LabelFor("마을 확인 최대 대기(분)"), Number(settings.UnexpectedTownMinutes, 1, 15, v => settings.UnexpectedTownMinutes = v));
+        ImageField(protect, "마을 도착", () => settings.TownImage, p => settings.TownImage = p);
+        Add(protect, Toggle("사냥터 복귀 중 피격되면 귀환", settings.GuardReturn, v => settings.GuardReturn = v),
+            LabelFor("마을 대기(초)"), Number(settings.ReturnGuardSeconds, 60, 120, v => settings.ReturnGuardSeconds = v));
+        Add(protect, LabelFor("남은 이동을 중단하고 설정된 귀환 슬롯을 누릅니다. 마을 확인 뒤 같은 사냥터 이동을 처음부터 재시도합니다."));
+        ImageField(protect, "복귀 중 피격", () => settings.ReturnHitImage, p => settings.ReturnHitImage = p);
+        ImageField(protect, "귀환 확인 버튼 (선택)", () => settings.ReturnConfirmButton, p => settings.ReturnConfirmButton = p);
+
+        if (focused && startPage == "귀환 기준")
+        {
+            var basic = Page(sections, "귀환 기준");
+            Add(basic, LabelFor("이 LD에서 쓸 감지만 켜세요. 감지 이미지는 1단계에서 등록합니다."));
+            Add(basic, Toggle("PK 감지 시 귀환", plan.Rules[0].Enabled, v => plan.Rules[0].Enabled = v));
+            Add(basic, Toggle("사망 시 부활 후 사냥터 복귀", settings.Death, v => settings.Death = v));
+            ImageField(basic, "부활 완료 확인", () => settings.RevivedImage, p => settings.RevivedImage = p);
+            var transport = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 144 };
+            transport.Items.AddRange(new object[] { "귀환 주문서", "순간이동 주문서" });
+            transport.SelectedIndex = settings.ReturnType == "순간이동 주문서" ? 1 : 0;
+            transport.SelectedIndexChanged += (s, e) => settings.ReturnType = (string)transport.SelectedItem;
+            var selectedSlot = Number(settings.ReturnSlot, 1, 8, v => settings.ReturnSlot = v);
+            var slotSummary = LabelFor("", 115);
+            Action refreshSlot = () => slotSummary.Text = settings.Slots[settings.ReturnSlot - 1] == null ? "미지정" : "지정됨";
+            selectedSlot.ValueChanged += (s, e) => refreshSlot();
+            refreshSlot();
+            var setSlot = new Button { Text = "LD 화면에서 위치 찍기", AutoSize = true, Enabled = captureLd != null || frame != null };
+            setSlot.Click += async (s, e) =>
+            {
+                using (var shot = await FreshScreenshot("귀환 주문서 위치"))
+                {
+                    if (shot == null) return;
+                    int slot = settings.ReturnSlot - 1;
+                    Pick("귀환 주문서 퀵슬롯을 한 번 누르세요", Size.Empty, null, point =>
+                    {
+                        settings.Slots[slot] = new ScreenPoint { X = (double)point.X / Math.Max(1, shot.Width - 1), Y = (double)point.Y / Math.Max(1, shot.Height - 1) };
+                        refreshSlot();
+                    }, this, shot);
+                }
+            };
+            Add(basic, LabelFor("귀환 수단"), transport, LabelFor("퀵슬롯"), selectedSlot, setSlot, slotSummary);
+            ImageField(basic, "귀환 확인 버튼 (선택)", () => settings.ReturnConfirmButton, p => settings.ReturnConfirmButton = p);
+        }
+        if (focused && startPage == "자동사냥")
+        {
+            var minimal = Page(sections, "자동사냥");
+            Add(minimal, Toggle("사냥터 도착 후 자동사냥 시작·확인", settings.UseStateMachine, v => settings.UseStateMachine = v));
+            Add(minimal, LabelFor("자동사냥을 켜는 버튼과, 이미 사냥 중임을 구분할 표시를 각각 등록하세요."));
+            ImageField(minimal, "자동사냥 시작 버튼", () => settings.StartHuntButton, p => settings.StartHuntButton = p);
+            ImageField(minimal, "자동사냥 진행 표시", () => settings.HuntingActiveImage, p => settings.HuntingActiveImage = p);
+        }
         var destinations = Page(sections, "사냥터 1~10");
-        Add(destinations, LabelFor("사냥터 목록 화면을 캡처한 뒤 번호별 버튼 위치를 찍으세요. 좌표 간격은 자동 계산하지 않습니다."));
-        Add(destinations, LabelFor("버튼이 다른 화면에 있으면 ‘규칙·사냥터 설정’의 기존 이동 순서를 사용하세요."));
+        var random = Toggle("이 LD에서 목록 이미지로 사냥터 랜덤 순환", settings.RotateHuntList, v => settings.RotateHuntList = v);
+        Add(destinations, random);
+        Add(destinations, LabelFor("이 LD 범위 안에서 이름표와 도착 PNG가 등록된 사냥터를 사용합니다. 직접 클릭 좌표는 필요 없습니다."));
+        ImageField(destinations, "목록 여는 버튼 (선택)", () => settings.HuntListOpenImage, p => settings.HuntListOpenImage = p);
+        ImageField(destinations, "사냥터 목록 표시", () => settings.HuntListVisibleImage, p => settings.HuntListVisibleImage = p);
+        var listArea = LabelFor(settings.HuntListArea == null ? "목록 영역 미지정" : "목록 영역 지정됨");
+        var pickList = new Button { Text = "LD 캡처로 목록 영역 지정", AutoSize = true, Enabled = captureLd != null };
+        pickList.Click += async (s, e) =>
+        {
+            using (var shot = await FreshScreenshot("사냥터 목록 영역"))
+            {
+                if (shot == null) return;
+                Pick("사냥터 이름이 뜨는 목록만 드래그하세요", new Size(24,24), area =>
+                {
+                    settings.HuntListArea = new ScreenArea { X = (double)area.X / shot.Width, Y = (double)area.Y / shot.Height,
+                        Width = (double)area.Width / shot.Width, Height = (double)area.Height / shot.Height };
+                    listArea.Text = "목록 영역 지정됨";
+                }, null, this, shot);
+            }
+        };
+        Add(destinations, pickList, listArea, Button("영역 지우기", () => { settings.HuntListArea = null; listArea.Text = "목록 영역 미지정"; }));
+        Add(destinations, LabelFor("아래로 스크롤 횟수 (0이면 안 함)"), Number(settings.HuntListScrolls, 0, 8, v => settings.HuntListScrolls = v));
+        var randomRows = destinations.Controls.Cast<Control>().Skip(1).ToList();
+        Add(destinations, LabelFor("고정 복귀는 사냥터 버튼의 위치를 찍거나, 기존 이동 순서를 사용하세요."));
+        var fixedRows = new List<Control> { destinations.Controls[destinations.Controls.Count - 1] };
         for (int i = 0; i < plan.AvailableRoutes; i++)
         {
             int route = i;
             RoutePointField(destinations, route);
-            ImageField(destinations, "사냥터 " + (route + 1) + " 도착 (선택)",
+            fixedRows.Add(destinations.Controls[destinations.Controls.Count - 1]);
+            ImageField(destinations, "사냥터 " + (route + 1) + " 목록 이름표", () => settings.HuntListNames[route],
+                p => settings.HuntListNames[route] = p, () => settings.HuntListArea);
+            randomRows.Add(destinations.Controls[destinations.Controls.Count - 1]);
+            ImageField(destinations, "사냥터 " + (route + 1) + " 도착 표시",
                 () => settings.HuntImages[route], p => settings.HuntImages[route] = p);
+            if (focused && route != plan.Route - 1)
+                randomRows.Add(destinations.Controls[destinations.Controls.Count - 1]);
+        }
+        if (focused)
+        {
+            Action update = () =>
+            {
+                foreach (var row in randomRows) row.Visible = random.Checked;
+                for (int i = 0; i < fixedRows.Count; i++)
+                    fixedRows[i].Visible = !random.Checked && (i == 0 || i == plan.Route);
+            };
+            random.CheckedChanged += (s, e) => update();
+            update();
         }
         var flow = Page(sections, "상태 머신·복구");
         Add(flow, Toggle("사냥·구매·복귀 상태 머신 사용", settings.UseStateMachine, v => settings.UseStateMachine = v));
@@ -192,10 +289,64 @@ internal sealed class CombatEditor : Form
         Add(tests, LabelFor("설정 점검과 모의 검증은 LD에 입력을 보내지 않습니다."));
         Add(tests, Button("설정 점검", CheckSettings), Button("흐름 미리보기", ShowFlow),
             Button("이미지 없이 모의 검증", () => { using (var simulator = new HuntSimulation()) simulator.ShowDialog(this); }));
+        if (focused && startPage == "이미지·동작 키 설정")
+        {
+            var native = Page(sections, "이미지·동작 키 설정");
+            var keys = plan.SignalKeys;
+            Add(native, LabelFor("이미지가 필요한 줄에서 ‘캡처·자르기’를 누르세요. 키 칸은 클릭한 뒤 LD에 설정한 키를 누르세요."));
+            Add(native, LabelFor("이미지는 모든 LD가 공유하고, 이 화면의 키와 체크 옵션은 현재 LD만 저장합니다."));
+            Add(native, LabelFor("시작하면 마을로 귀환", 156), SignalKey("귀환 키", keys.Return, v => keys.Return = v));
+            ImageField(native, "마을 도착", () => settings.TownImage, p => settings.TownImage = p, after:
+                new Control[] { SignalKey("구매 재생 키", keys.Purchase, v => keys.Purchase = v) });
+            Add(native, LabelFor("구매 완료를 확인한 뒤 아래에서 선택한 사냥터의 이동 재생 키를 보냅니다."));
+            ImageField(native, "물약 구매 완료", () => settings.BoughtImage, p => settings.BoughtImage = p);
+            var signalRandom = Toggle("등록한 사냥터 랜덤 순환", keys.Random, v => keys.Random = v);
+            Add(native, signalRandom, LabelFor("고정 선택: 사냥터 " + plan.Route + "번"));
+            for (int i = 0; i < plan.AvailableRoutes; i++)
+            {
+                int n = i;
+                ImageField(native, "사냥터 " + (n+1) + " 도착", () => settings.HuntImages[n], p => settings.HuntImages[n] = p,
+                    after: new Control[] { SignalKey("이동 재생 키", keys.Routes[n], v => keys.Routes[n] = v) });
+                var row = native.Controls[native.Controls.Count - 1];
+                if (n + 1 != plan.Route)
+                {
+                    row.Visible = signalRandom.Checked;
+                    signalRandom.CheckedChanged += (s,e) => row.Visible = signalRandom.Checked;
+                }
+            }
+            Add(native, Toggle("사냥 중 PK면 귀환", keys.WatchPk, v => keys.WatchPk = v),
+                Toggle("이동 중 PK면 녹화 중지 후 귀환", keys.Guard, v => keys.Guard = v));
+            ImageField(native, "PK 판정", () => settings.PkImage, p => settings.PkImage = p, after:
+                new Control[] { SignalKey("녹화 중지 키", keys.Stop, v => keys.Stop = v) });
+            Add(native, LabelFor("이동 중 PK로 귀환하면 물약은 다시 사지 않고, 대기 후 이동 녹화만 다시 재생합니다."),
+                LabelFor("대기(초)"), Number(keys.RetrySeconds, 60, 120, v => keys.RetrySeconds = v));
+            ImageField(native, "물약 소진", () => settings.PotionImage, p => settings.PotionImage = p, after:
+                new Control[] { Toggle("감시 → 귀환", keys.WatchPotion, v => keys.WatchPotion = v) });
+            foreach (var item in settings.SupplyItems())
+            {
+                var option = item.Value;
+                ImageField(native, item.Key + " 소진", () => option.EmptyImage, p => option.EmptyImage = p, after:
+                    new Control[] { Toggle("감시 → 귀환", option.Enabled, v => option.Enabled = v) });
+            }
+        }
+
         if (startPage != null)
         {
             var chosen = sections.TabPages.Cast<TabPage>().FirstOrDefault(tab => tab.Text == startPage);
-            if (chosen != null) sections.SelectedTab = chosen;
+            if (chosen != null)
+            {
+                sections.SelectedTab = chosen;
+                if (focused)
+                {
+                    Text = startPage;
+                    var content = chosen.Controls[0];
+                    chosen.Controls.Remove(content);
+                    body.Controls.Remove(sections);
+                    body.Controls.Add(content, 0, 0);
+                    sections.Dispose();
+                    chosen.Dispose();
+                }
+            }
         }
         status.Text = "선택한 항목을 설정한 뒤 ‘저장’을 누르세요.";
     }
@@ -290,21 +441,25 @@ internal sealed class CombatEditor : Form
                     else if (action.Kind == "imageTap") value = "이미지 찾아 누름 · " + Path.GetFileName(value);
                     else if (action.Kind == "tap") value = "설정한 버튼 누름 · " + value;
                     else if (action.Kind == "wait") value = "대기 · " + value + "ms";
-                    else if (action.Kind == "route" && (settings.UseStateMachine || settings.RecordingRecovery ||
+                    else if (action.Kind == "route" && (settings.UseStateMachine || settings.RecordingRecovery || settings.AdvancedRecovery ||
                         (settings.Daily != null && settings.Daily.Active))) break;
                     else value = action.Kind + " · " + value;
                     summary.AppendLine("  " + step++ + ". " + value);
                 }
-                if (settings.UseStateMachine || settings.RecordingRecovery || (settings.Daily != null && settings.Daily.Active))
+                if (settings.UseStateMachine || settings.RecordingRecovery || settings.AdvancedRecovery || (settings.Daily != null && settings.Daily.Active))
                 {
                     var point = settings.HuntTargets[plan.Route - 1];
-                    var routeActions = plan.RouteActions(plan.Route);
-                    summary.AppendLine("  " + step++ + ". 사냥터 " + plan.Route + " 이동 · " +
-                        (point == null ? "등록한 이동 순서 " + routeActions.Count + "개" : "지정 좌표 " + point.Percentages) + " → 도착 이미지 확인");
+                    if (settings.RotateHuntList)
+                        summary.AppendLine("  " + step++ + ". 등록한 사냥터 이름표를 섞어서 목록에서 찾아 클릭 → 해당 도착 이미지 확인");
+                    else
+                        summary.AppendLine("  " + step++ + ". 사냥터 " + plan.Route + " 이동 · " +
+                            (point == null ? "등록한 이동 순서 " + plan.RouteActions(plan.Route).Count + "개" : "지정 좌표 " + point.Percentages) + " → 도착 이미지 확인");
                     summary.AppendLine("  " + step + ". 필요하면 자동사냥 시작 → 진행 이미지 확인");
                 }
                 summary.AppendLine();
             }
+            if (settings.WatchUnexpectedTown) summary.AppendLine("비상: 사망 판정 없이도 마을 도착 확인 → 보급/사냥터 복귀");
+            if (settings.GuardReturn) summary.AppendLine("비상: 이동 중 피격 → 귀환 → 마을 확인 → " + settings.ReturnGuardSeconds + "초 대기 → 이동 처음부터");
             using (var review = new Automation(plan, null, true, m => { })) { }
             summary.AppendLine("설정 점검: 통과 (실제 화면 일치 여부는 별도 확인)");
         }
@@ -352,15 +507,46 @@ internal sealed class CombatEditor : Form
         });
     }
 
-    private void ImageField(FlowLayoutPanel parent, string title, Func<string> get, Action<string> set)
+    private static string SignalKeyName(Keys key)
+    {
+        if (key >= Keys.D0 && key <= Keys.D9) return ((int)key - (int)Keys.D0).ToString();
+        if (key >= Keys.F1 && key <= Keys.F24 || key >= Keys.A && key <= Keys.Z) return key.ToString();
+        return null;
+    }
+
+    private Control SignalKey(string title, string current, Action<string> save)
+    {
+        var box = new TextBox { Name = title, AccessibleName = title, ReadOnly = true, Width = 70,
+            Text = current ?? "미지정", TextAlign = HorizontalAlignment.Center };
+        box.PreviewKeyDown += (s,e) => { if (SignalKeyName(e.KeyCode) != null || e.KeyCode == Keys.Delete || e.KeyCode == Keys.Back) e.IsInputKey = true; };
+        box.KeyDown += (s,e) =>
+        {
+            string name = e.Modifiers == Keys.None ? SignalKeyName(e.KeyCode) : null;
+            if (name != null || e.KeyCode == Keys.Delete || e.KeyCode == Keys.Back)
+            {
+                box.Text = name ?? "미지정";
+                save(name);
+                status.Text = name == null ? title + "을 지웠어요." : title + ": " + name + " · 저장 후 적용됩니다.";
+            }
+            else if (e.KeyCode != Keys.Tab && e.KeyCode != Keys.Escape)
+                status.Text = "F1~F24, 윗줄 숫자 0~9 또는 영문 한 글자를 누르세요. Delete로 지울 수 있어요.";
+            if (e.KeyCode != Keys.Tab && e.KeyCode != Keys.Escape) e.SuppressKeyPress = true;
+        };
+        var group = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(5,0,0,0) };
+        group.Controls.Add(LabelFor(title));
+        group.Controls.Add(box);
+        return group;
+    }
+
+    private void ImageField(FlowLayoutPanel parent, string title, Func<string> get, Action<string> set, Func<ScreenArea> area = null, Control[] after = null)
     {
         var picture = new PictureBox { Size = new Size(48, 28), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Gainsboro, AllowDrop = true };
         picture.Disposed += (s, e) => { if (picture.Image != null) picture.Image.Dispose(); };
-        var value = new Label { Width = 177, Height = 28, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, AllowDrop = true };
+        var value = new Label { Width = focused ? 104 : 177, Height = 28, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, AllowDrop = true };
         Action refresh = () =>
         {
             string path = CombatOptions.ImagePath(get());
-            value.Text = String.IsNullOrWhiteSpace(path) ? "등록 안 됨" : Path.GetFileName(path);
+            value.Text = String.IsNullOrWhiteSpace(path) ? "미등록" : File.Exists(path) ? "등록됨" : "파일 없음";
             if (picture.Image != null) { picture.Image.Dispose(); picture.Image = null; }
             if (!File.Exists(path)) return;
             try { using (var original = new Bitmap(path)) picture.Image = new Bitmap(original, 96, 56); }
@@ -387,7 +573,7 @@ internal sealed class CombatEditor : Form
                 if (files != null && files.Length == 1) open(files[0]);
             };
         }
-        var live = new Button { Text = "LD 캡처·자르기", AutoSize = true, AccessibleName = title + " LD 캡처·자르기" };
+        var live = new Button { Text = focused ? "캡처·자르기" : "LD 캡처·자르기", AutoSize = true, AccessibleName = title + " LD 캡처·자르기" };
         live.Enabled = captureLd != null;
         live.Click += async (sender, args) =>
         {
@@ -413,16 +599,21 @@ internal sealed class CombatEditor : Form
                     rectangle => { using (var cropped = captured.Clone(rectangle, PixelFormat.Format32bppArgb)) apply(cropped); },
                     null, this, captured);
         };
+        var test = new Button { Text = "현재 화면 확인", AutoSize = true, AccessibleName = title + " 현재 화면 확인" };
+        test.Click += async (s, e) => await CompareImageNow(title, get(), area == null ? null : area());
         parent.VisibleChanged += (s, e) => { if (parent.Visible && !picture.IsDisposed) refresh(); };
-        Add(parent, LabelFor(title, 156), picture, value, live, Button("PNG 열기", () =>
+        Add(parent, LabelFor(title, 156), picture, value, live, test, Button("PNG 열기", () =>
         {
             using (var picker = new OpenFileDialog { Filter = "PNG 이미지|*.png", InitialDirectory = imageFolder })
                 if (picker.ShowDialog(this) == DialogResult.OK) open(picker.FileName);
-        }), Button("기존 캡처에서 자르기", () => Pick(title + " 이미지 영역을 드래그하세요", new Size(12, 12),
-            rectangle => { using (var cropped = frame.Clone(rectangle, PixelFormat.Format32bppArgb)) apply(cropped); }, null)),
+        }), KeepAdvanced(Button("기존 캡처에서 자르기", () => Pick(title + " 이미지 영역을 드래그하세요", new Size(12, 12),
+            rectangle => { using (var cropped = frame.Clone(rectangle, PixelFormat.Format32bppArgb)) apply(cropped); }, null))),
             Button("지우기", () => { set(null); refresh(); status.Text = title + " 연결을 지웠습니다."; }));
+        if (after != null) parent.Controls[parent.Controls.Count - 1].Controls.AddRange(after);
         refresh();
     }
+
+    private Button KeepAdvanced(Button button) { button.Visible = !focused; return button; }
 
     private void AreaField(FlowLayoutPanel parent, string title, Func<ScreenArea> get, Action<ScreenArea> set, Size minimum)
     {
@@ -461,12 +652,23 @@ internal sealed class CombatEditor : Form
             var point = settings.HuntTargets[index];
             label.Text = point == null ? "기존 이동 순서 사용" : point.Percentages + " (%)";
         };
-        Add(parent, LabelFor("사냥터 " + (index + 1) + " 클릭 위치", 156), label,
-            Button("캡처에서 클릭", () => Pick("사냥터 " + (index + 1) + " 버튼을 클릭하세요", Size.Empty, null, position =>
+        var pick = new Button { Text = "화면에서 위치 찍기", AutoSize = true, Enabled = frame != null || captureLd != null };
+        pick.Click += async (s, e) =>
+        {
+            using (var shot = await FreshScreenshot("사냥터 " + (index + 1) + " 클릭 위치"))
             {
-                settings.HuntTargets[index] = CapturePoint(position);
-                refresh();
-            })), Button("좌표 지우기", () => { settings.HuntTargets[index] = null; refresh(); }));
+                if (shot == null) return;
+                Pick("사냥터 " + (index + 1) + " 버튼 위치를 누르세요", Size.Empty, null, position =>
+                {
+                    settings.HuntTargets[index] = new ScreenPoint {
+                        X = (double)position.X / Math.Max(1, shot.Width - 1),
+                        Y = (double)position.Y / Math.Max(1, shot.Height - 1) };
+                    refresh();
+                }, this, shot);
+            }
+        };
+        Add(parent, LabelFor("사냥터 " + (index + 1) + " 클릭 위치", 156), label, pick,
+            Button("좌표 지우기", () => { settings.HuntTargets[index] = null; refresh(); }));
         refresh();
     }
 
@@ -491,6 +693,68 @@ internal sealed class CombatEditor : Form
                 refresh();
             })));
         refresh();
+    }
+
+    private async Task<Bitmap> FreshScreenshot(string title)
+    {
+        if (captureLd == null)
+        {
+            if (frame != null) return new Bitmap(frame);
+            status.Text = "사용할 LD 화면이 없습니다.";
+            return null;
+        }
+        Enabled = false;
+        status.Text = title + " · LD 화면 캡처 중";
+        try
+        {
+            using (var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(12)))
+            {
+                var result = await captureLd(cancel.Token);
+                if (IsDisposed || Disposing) { if (result != null) result.Dispose(); return null; }
+                return result;
+            }
+        }
+        catch (Exception error) { if (!IsDisposed) status.Text = "LD 캡처 실패: " + error.Message; return null; }
+        finally { if (!IsDisposed && !Disposing) Enabled = true; }
+    }
+
+    private async Task CompareImageNow(string title, string reference, ScreenArea region)
+    {
+        if (String.IsNullOrWhiteSpace(reference)) { status.Text = title + " 이미지를 먼저 등록하세요."; return; }
+        using (var shot = await FreshScreenshot(title))
+        {
+            if (shot == null) return;
+            Enabled = false;
+            MatchResult result;
+            int threshold = settings.ImageThreshold;
+            try
+            {
+                using (var original = new Bitmap(CombatOptions.ImagePath(reference)))
+                using (var matcher = new TemplateMatcher(original, settings.MatchMultipleScales))
+                {
+                    var area = region != null && region.Valid ? region.Pixels(shot.Size) : new Rectangle(Point.Empty,shot.Size);
+                    result = await Task.Run(() => matcher.Find(shot,area,() => false));
+                }
+            }
+            catch (Exception error) { if (!IsDisposed) status.Text = error.Message; return; }
+            finally { if (!IsDisposed && !Disposing) Enabled = true; }
+            if (IsDisposed || Disposing) return;
+            bool matched = result.Score >= threshold;
+            string detail = result.Score < 0 ? "비교할 수 있는 영역이 없습니다." :
+                String.Format("{0} · 일치 {1:F1}% / 기준 {2}%",matched ? "감지됨" : "미감지",result.Score,threshold);
+            if (matched) detail += String.Format(" · 위치 X {0}, Y {1}",result.Bounds.X,result.Bounds.Y);
+            status.Text = title + " · " + detail;
+            using (var dialog = new Form { Text = title + " · 현재 화면 확인", StartPosition = FormStartPosition.CenterParent,
+                ClientSize = new Size(880,600), MinimizeBox = false })
+            {
+                var view = new Preview { Dock = DockStyle.Fill, SelectionAllowed = false, Detected = matched, HitBounds = result.Bounds };
+                view.UpdateFrame(new Bitmap(shot));
+                var label = new Label { Dock = DockStyle.Top, Height = 32, Text = detail, TextAlign = ContentAlignment.MiddleLeft };
+                dialog.Controls.Add(view);
+                dialog.Controls.Add(label);
+                dialog.ShowDialog(this);
+            }
+        }
     }
 
     private void Pick(string title, Size minimum, Action<Rectangle> area, Action<Point> point, IWin32Window owner = null, Bitmap source = null)

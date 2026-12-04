@@ -38,6 +38,7 @@ public sealed class LdPlan
     public int Route = 1;
     public int AvailableRoutes = RouteCount;
     public CombatOptions Combat = new CombatOptions();
+    public LdSignalKeys SignalKeys = new LdSignalKeys();
     public List<LdRule> Rules = new List<LdRule> {
         new LdRule { Name = "PK 자동복귀" }, new LdRule { Name = "물약 자동구매" }
     };
@@ -50,8 +51,13 @@ public sealed class LdPlan
         if (Routes != null && Routes.Count == 5)
             while (Routes.Count < RouteCount) Routes.Add(new List<LdAction>());
         if (Combat == null) Combat = new CombatOptions();
+        if (SignalKeys == null) SignalKeys = new LdSignalKeys();
+        if (SignalKeys.Routes == null) SignalKeys.Routes = new string[RouteCount];
+        if (SignalKeys.Routes.Length != RouteCount) Array.Resize(ref SignalKeys.Routes,RouteCount);
         if (Combat.HuntImages == null) Combat.HuntImages = new string[RouteCount];
         else if (Combat.HuntImages.Length != RouteCount) Array.Resize(ref Combat.HuntImages, RouteCount);
+        if (Combat.HuntListNames == null) Combat.HuntListNames = new string[RouteCount];
+        else if (Combat.HuntListNames.Length != RouteCount) Array.Resize(ref Combat.HuntListNames, RouteCount);
         if (Combat.HuntTargets == null) Combat.HuntTargets = new ScreenPoint[RouteCount];
         else if (Combat.HuntTargets.Length != RouteCount) Array.Resize(ref Combat.HuntTargets, RouteCount);
     }
@@ -109,7 +115,7 @@ internal sealed class Automation : IDisposable
         combat = plan.Combat;
         signals = new CombatSignals(combat);
         bool hasDaily = combat.Daily != null && combat.Daily.Active;
-        bool useFlow = includeCombat && (combat.UseStateMachine || combat.RecordingRecovery || hasDaily);
+        bool useFlow = includeCombat && (combat.UseStateMachine || combat.RecordingRecovery || combat.AdvancedRecovery || hasDaily);
         try
         {
             if (plan.Rules.Count < 2 || plan.Routes == null || plan.Routes.Count != LdPlan.RouteCount || plan.Route < 1 || plan.Route > LdPlan.RouteCount)
@@ -141,15 +147,65 @@ internal sealed class Automation : IDisposable
                     Hunting = combat.HuntingActiveImage, ResumeButton = combat.StartHuntButton,
                     Arrival = combat.HuntImages == null || combat.HuntImages.Length != LdPlan.RouteCount ? null : combat.HuntImages[plan.Route - 1],
                     Popup = combat.RecoveryPopup, Disconnect = combat.DisconnectImage, Reconnect = combat.ReconnectButton,
-                    Route = plan.RouteActions(plan.Route), PurchaseConfirmSeconds = combat.PurchaseConfirmSeconds
+                    Route = combat.RotateHuntList ? new List<LdAction>() : plan.RouteActions(plan.Route),
+                    PurchaseConfirmSeconds = combat.PurchaseConfirmSeconds
                 };
-                if (String.IsNullOrWhiteSpace(config.Hunting) || String.IsNullOrWhiteSpace(config.ResumeButton) || String.IsNullOrWhiteSpace(config.Arrival))
-                    throw new InvalidDataException("상태 머신에는 자동사냥 진행, 자동사냥 시작 버튼, 선택 사냥터 도착 PNG가 필요합니다.");
+                if (String.IsNullOrWhiteSpace(config.Hunting) || String.IsNullOrWhiteSpace(config.ResumeButton))
+                    throw new InvalidDataException("자동사냥 진행 및 시작 버튼 PNG를 등록하세요.");
                 foreach (string path in new[] { config.Hunting, config.ResumeButton, config.Arrival, config.Popup, config.Disconnect, config.Reconnect })
                     if (!String.IsNullOrWhiteSpace(path)) Matcher(path);
-                if (config.Route.Count == 0)
-                    throw new InvalidDataException("선택한 사냥터 " + plan.Route + "번의 클릭 위치 또는 이동 순서를 등록하세요.");
-                Validate(config.Route, false);
+                if (combat.RotateHuntList)
+                {
+                    config.ListVisible = combat.HuntListVisibleImage;
+                    config.ListOpen = combat.HuntListOpenImage;
+                    config.ListScrolls = combat.HuntListScrolls;
+                    config.ListArea = combat.HuntListArea;
+                    Matcher(config.ListVisible);
+                    if (!String.IsNullOrWhiteSpace(config.ListOpen)) Matcher(config.ListOpen);
+                    if (config.ListScrolls < 0 || config.ListScrolls > 8 ||
+                        (config.ListScrolls > 0 && (config.ListArea == null || !config.ListArea.Valid || config.ListArea.Height < 0.08)))
+                        throw new InvalidDataException("목록 스크롤을 쓰려면 사냥터 목록 영역을 먼저 지정하세요.");
+                    for (int i = 0; i < plan.AvailableRoutes; i++)
+                    {
+                        var name = combat.HuntListNames[i];
+                        if (String.IsNullOrWhiteSpace(name)) continue;
+                        var arrival = combat.HuntImages[i];
+                        if (String.IsNullOrWhiteSpace(arrival))
+                            throw new InvalidDataException("사냥터 " + (i + 1) + "번의 도착 PNG를 등록하세요.");
+                        Matcher(name); Matcher(arrival);
+                        config.Candidates.Add(new HuntFlow.Candidate { Number = i + 1, Name = name, Arrival = arrival });
+                    }
+                    if (config.Candidates.Count == 0) throw new InvalidDataException("이 LD의 범위 안에 사냥터 목록 이름표 PNG를 하나 이상 등록하세요.");
+                }
+                else
+                {
+                    if (String.IsNullOrWhiteSpace(config.Arrival)) throw new InvalidDataException("선택한 사냥터 도착 PNG를 등록하세요.");
+                    if (config.Route.Count == 0) throw new InvalidDataException("선택한 사냥터 " + plan.Route + "번의 클릭 위치 또는 이동 순서를 등록하세요.");
+                    Validate(config.Route, false);
+                }
+                if (combat.WatchUnexpectedTown || combat.GuardReturn)
+                {
+                    config.Town = combat.TownImage;
+                    Matcher(config.Town);
+                }
+                if (combat.WatchUnexpectedTown)
+                {
+                    if (combat.UnexpectedTownMinutes < 1 || combat.UnexpectedTownMinutes > 15)
+                        throw new InvalidDataException("마을 복귀 확인 대기는 1~15분입니다.");
+                    config.TownWaitMinutes = combat.UnexpectedTownMinutes;
+                    config.TownWork = CombatRules.UnexpectedTownActions(combat);
+                    if (config.TownWork.Count != 0) Validate(config.TownWork, true);
+                }
+                if (combat.GuardReturn)
+                {
+                    config.ReturnHit = combat.ReturnHitImage;
+                    config.RetrySeconds = combat.ReturnGuardSeconds;
+                    Matcher(config.ReturnHit);
+                    if (config.RetrySeconds < 60 || config.RetrySeconds > 120)
+                        throw new InvalidDataException("피격 후 재시도 대기는 60~120초입니다.");
+                    config.Escape = CombatRules.GuardReturnActions(combat);
+                    Validate(config.Escape, false);
+                }
                 if (hasDaily)
                 {
                     if (combat.Daily.ResetHour < 0 || combat.Daily.ResetHour > 23)
@@ -355,13 +411,14 @@ internal sealed class Automation : IDisposable
     internal bool IsPaused { get { return flow != null && flow.State == HuntState.Paused; } }
     internal HuntState? State { get { return flow == null ? (HuntState?)null : flow.State; } }
 
-    private sealed class LiveHuntFrame : IHuntFrame
+    private sealed class LiveHuntFrame : IHuntFrame, IRouteHuntFrame
     {
         private readonly Automation owner;
         private readonly Bitmap frame;
         private readonly Lazy<TemplateMatcher.Pixels> pixels;
         private readonly CancellationToken token;
         private readonly Dictionary<string, MatchResult> matches = new Dictionary<string, MatchResult>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, MatchResult> listMatches = new Dictionary<string, MatchResult>(StringComparer.OrdinalIgnoreCase);
         private bool? hud;
         internal bool Acted;
 
@@ -407,6 +464,39 @@ internal sealed class Automation : IDisposable
             if (signal == HuntSignal.Heal) return hp.Value <= owner.combat.HealHp;
             owner.lowHp = hp.Value <= owner.combat.ReturnHp || (owner.lowHp && hp.Value < Math.Min(100, owner.combat.ReturnHp + 5));
             return owner.lowHp;
+        }
+
+        public async Task<bool> ListImage(string reference, ScreenArea area)
+        {
+            return (await ListResult(reference, area)).Score >= owner.combat.ImageThreshold;
+        }
+
+        private async Task<MatchResult> ListResult(string reference, ScreenArea area)
+        {
+            MatchResult result;
+            if (listMatches.TryGetValue(reference,out result)) return result;
+            var matcher = owner.Matcher(reference);
+            var source = pixels.Value;
+            var bounds = area != null && area.Valid ? area.Pixels(frame.Size) : new Rectangle(Point.Empty, frame.Size);
+            result = await Task.Run(() => matcher.Find(source, bounds, () => token.IsCancellationRequested), token);
+            listMatches.Add(reference,result);
+            return result;
+        }
+
+        public async Task ListTap(string reference, ScreenArea area)
+        {
+            var result = await ListResult(reference, area);
+            if (result.Score < owner.combat.ImageThreshold) throw new InvalidOperationException("사냥터 이름표가 목록에서 사라졌습니다.");
+            Acted = true;
+            owner.log((owner.dryRun ? "[예정] " : "[실행] ") + "목록에서 사냥터 선택 · " + Path.GetFileName(reference));
+            if (!owner.dryRun) await owner.device.Tap(result.Bounds.X + result.Bounds.Width / 2, result.Bounds.Y + result.Bounds.Height / 2, token);
+        }
+
+        public Task Motion(LdAction action, CancellationToken cancellation)
+        {
+            Acted = true;
+            if (owner.dryRun) { owner.log("[예정] " + action.Kind + " · " + action.Value); return Task.FromResult(0); }
+            return owner.Execute(new List<LdAction> { action }, owner.combat.ImageThreshold, frame.Size, cancellation);
         }
 
         public async Task Input(LdAction action)

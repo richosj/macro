@@ -56,11 +56,12 @@ internal sealed class MainWindow : Form
     private bool closing;
     private LdPlan plan = new LdPlan();
     private readonly CheckBox pk = new CheckBox { Text = "PK 시 자동복귀", AutoSize = true, Padding = new Padding(0, 5, 0, 0) };
-    private readonly CheckBox potion = new CheckBox { Text = "물약 자동구매", AutoSize = true, Padding = new Padding(0, 5, 0, 0) };
+    private readonly CheckBox potion = new CheckBox { Text = "물약 소진 시 귀환", AutoSize = true, Padding = new Padding(0, 5, 0, 0) };
     private readonly CheckBox actual = new CheckBox { Text = "실제 입력 사용", AutoSize = true, Padding = new Padding(0, 5, 0, 0) };
     private readonly ComboBox huntingArea = new ComboBox { Width = 87, DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly NumericUpDown routeLimit = new NumericUpDown { Minimum = 1, Maximum = LdPlan.RouteCount, Value = LdPlan.RouteCount, Width = 48 };
     private bool syncingPlan;
+
     public AdbDevice Device { get; private set; }
     public event Action<bool> ActivityChanged;
 
@@ -116,11 +117,10 @@ internal sealed class MainWindow : Form
             ActionButton("기준 이미지 PNG 저장 / 교체", SaveTemplateFile),
             ActionButton("기준 PNG 다시 읽기", ReloadTemplate),
             ActionButton("이미지 폴더", () => Process.Start(DataFolder("images"))) });
-        var ruleRow = Bar();
+
         if (Device != null)
         {
             for (int i = 1; i <= LdPlan.RouteCount; i++) huntingArea.Items.Add("사냥터 " + i);
-            ruleRow.Controls.AddRange(new Control[] { pk, potion, Caption("이 LD 사냥터 수"), routeLimit, Caption("복귀할 사냥터"), huntingArea });
             editors.AddRange(new Control[] { pk, potion, routeLimit, huntingArea, actual });
             routeLimit.ValueChanged += (s, e) => { if (!syncingPlan) { plan.AvailableRoutes = (int)routeLimit.Value;
                 plan.Route = Math.Min(plan.Route, plan.AvailableRoutes); SyncQuickSettings(); Try(SavePlan); } };
@@ -176,66 +176,26 @@ internal sealed class MainWindow : Form
         }
         else
         {
-            var views = new TabControl { Name = "ldWorkspace", Dock = DockStyle.Fill };
-            var optionsPage = new TabPage("사냥 설정") { Padding = new Padding(14) };
-            var imagePage = new TabPage("판정 이미지") { Padding = new Padding(14) };
-            var dailyPage = new TabPage("일일 작업") { Padding = new Padding(14) };
-            var testPage = new TabPage("테스트") { Padding = new Padding(14) };
-
-            var options = Rows(36, 29, 40, 39, 43, 28, -1);
-            options.Controls.Add(SectionTitle("사냥 자동화  ·  " + Device.Caption), 0, 0);
-            options.Controls.Add(Caption("귀환·부활 → 마을 확인 → 물약 구매 → 구매 완료 확인 → 사냥터 복귀 → 자동사냥"), 0, 1);
-            options.Controls.Add(ruleRow, 0, 2);
-            var settingsRow = Bar();
-            settingsRow.Controls.AddRange(new Control[] { ActionButton("물약 구매 순서 설정", () => EditCombat("녹화로 구매·복귀")),
-                ActionButton("귀환 주문서 설정", EditCombat), ActionButton("PK·사망 설정", () => EditCombat("PK·사망·스턱")),
-                ActionButton("소모품·슬롯", () => EditCombat("소모품·슬롯")), ActionButton("사냥터 이동·좌표 설정", () => EditCombat("사냥터 1~10")),
-                ActionButton("고급 규칙", EditRules) });
-            options.Controls.Add(settingsRow, 0, 3);
-            options.Controls.Add(runRow, 0, 4);
-            options.Controls.Add(Caption("실행 기록  ·  ‘실제 입력 사용’을 끄면 게임에 클릭이나 키를 보내지 않습니다."), 0, 5);
-            options.Controls.Add(log, 0, 6);
-            optionsPage.Controls.Add(options);
-
-            var images = Rows(39, 31, 31, 45, -1);
-            images.Controls.Add(SectionTitle("판정 이미지 등록"), 0, 0);
-            images.Controls.Add(Caption("판정 이미지는 모든 LD가 공유합니다. 어느 LD 화면에서든 한 번만 등록하면 됩니다."), 0, 1);
-            images.Controls.Add(Caption("현재 LD에서 캡처한 뒤 원하는 부분을 드래그하고 저장하세요. 켜고 끄는 옵션과 위치는 LD별입니다."), 0, 2);
-            var imageTools = Bar();
-            imageTools.Controls.Add(ActionButton("LD 판정 이미지 등록", () => EditCombat("판정 이미지 등록")));
-            images.Controls.Add(imageTools, 0, 3);
-            imagePage.Controls.Add(images);
-
-            var daily = Rows(39, 31, 42, 31, 31, -1);
-            daily.Controls.Add(SectionTitle("일일 작업"), 0, 0);
-            daily.Controls.Add(Caption("현재 설정 가능  ·  출석체크 / 혈맹기부"), 0, 1);
-            var dailyTools = Bar();
-            dailyTools.Controls.Add(ActionButton("출석·기부 설정", () => EditCombat("일일 작업")));
-            daily.Controls.Add(dailyTools, 0, 2);
-            daily.Controls.Add(Caption("나중에 추가  ·  일일 던전 / 일일 퀘스트"), 0, 3);
-            daily.Controls.Add(Caption("분류만 해둔 항목입니다. 아직 실행되지 않습니다."), 0, 4);
-            dailyPage.Controls.Add(daily);
-
-            var tests = Rows(38, 41, 39, -1);
-            tests.Controls.Add(SectionTitle("테스트  ·  실제 게임 입력 없음"), 0, 0);
-            var testTools = Bar();
-            testTools.Controls.AddRange(new Control[] { ActionButton("설정 점검·흐름 미리보기", () => EditCombat("테스트")),
-                ActionButton("이미지 없이 모의 검증", () => { using (var simulator = new HuntSimulation()) simulator.ShowDialog(TopLevelControl); }) });
-            tests.Controls.Add(testTools, 0, 1);
-            tests.Controls.Add(detectionSettings, 0, 2);
-            tests.Controls.Add(captureLayout, 0, 3);
-            testPage.Controls.Add(tests);
-            views.TabPages.AddRange(new[] { optionsPage, imagePage, dailyPage, testPage });
-            views.SelectedTab = optionsPage;
-
-            var layout = Rows(-1, 32);
-            layout.Padding = new Padding(8);
-            layout.Controls.Add(views, 0, 0);
-            layout.Controls.Add(status, 0, 1);
-            Controls.Add(layout);
+            var panel = Rows(54,37,49,48,48,31,-1,32);
+            panel.Padding = new Padding(18);
+            panel.Controls.Add(SectionTitle(Device.Caption + " · LD 녹화로 자동사냥"),0,0);
+            panel.Controls.Add(GuideText("귀환 → 마을 확인 → 구매 녹화 → 구매 완료 확인 → 이동 녹화 → PK·소모품 감시"),0,1);
+            panel.Controls.Add(GuideButtons(Primary("이미지·동작 키 설정", () => EditCombat("이미지·동작 키 설정",true)), ActionButton("대상 LD 창 선택", SelectLdHost)),0,2);
+            panel.Controls.Add(GuideButtons(Caption("이 LD 사냥터 수"),routeLimit,Caption("고정 사냥터"),huntingArea,
+                ActionButton("빠진 설정 확인", () =>
+                {
+                    LoadSharedImages(plan,true);
+                    using (var review = new LdSignalWatcher(plan)) { }
+                    SetStatus("필수 이미지를 확인했어요. 실제 LD에서 단축키 수신은 별도로 확인하세요.",true);
+                })),0,3);
+            panel.Controls.Add(runRow,0,4);
+            panel.Controls.Add(GuideText("실행 기록 · 실제 입력은 선택한 LD 창으로만 키를 보냅니다."),0,5);
+            panel.Controls.Add(log,0,6);
+            panel.Controls.Add(status,0,7);
+            Controls.Add(panel);
         }
         SetHelp();
-        SetStatus(Device == null ? "대상 창을 선택하세요." : "판정 이미지를 등록하고 사냥 설정을 마친 뒤 자동화를 시작하세요.");
+        SetStatus(Device == null ? "대상 창을 선택하세요." : "이 LD의 설정을 1단계부터 확인하세요. 설정한 항목은 그대로 남습니다.");
         if (Device != null)
         {
             Try(() => { LoadPlan(); LoadSharedImages(plan, true); });
@@ -348,7 +308,7 @@ internal sealed class MainWindow : Form
 
     private void EditCombat() { EditCombat("자동 귀환"); }
 
-    private void EditCombat(string startPage)
+    private void EditCombat(string startPage, bool focused = false)
     {
         var codec = LdPlan.Codec();
         var editing = codec.Deserialize<LdPlan>(codec.Serialize(plan));
@@ -360,7 +320,7 @@ internal sealed class MainWindow : Form
             string path = Path.Combine(DataFolder("images"), "공통-" + Guid.NewGuid().ToString("N") + ".png");
             WritePng(bitmap, path);
             return Path.Combine("images", Path.GetFileName(path));
-        }, Device == null ? null : new Func<CancellationToken, Task<Bitmap>>(Device.Capture), startPage == "판정 이미지 등록", startPage))
+        }, Device == null ? null : new Func<CancellationToken, Task<Bitmap>>(Device.Capture), startPage == "판정 이미지 등록", startPage, focused))
         {
             if (dialog.ShowDialog(TopLevelControl) != DialogResult.OK) return;
             SaveSharedEdits(before,editing);
@@ -368,6 +328,54 @@ internal sealed class MainWindow : Form
             SavePlan();
             SyncQuickSettings();
             SetStatus("공통 판정 이미지와 이 LD의 옵션을 저장했습니다.", true);
+        }
+    }
+
+    private static string ImageState(string reference)
+    {
+        return !String.IsNullOrWhiteSpace(reference) && File.Exists(CombatOptions.ImagePath(reference)) ? "등록됨" : "미등록";
+    }
+
+    private static Label GuideText(string text) { return new Label { Text = text, Dock = DockStyle.Fill,
+        TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true }; }
+
+    private static FlowLayoutPanel GuideButtons(params Control[] controls)
+    {
+        var row = Bar();
+        row.Controls.AddRange(controls);
+        return row;
+    }
+
+    private Button Primary(string text, Action action)
+    {
+        var button = ActionButton(text, action);
+        button.FlatStyle = FlatStyle.Flat;
+        button.FlatAppearance.BorderSize = 0;
+        button.BackColor = Color.FromArgb(37, 84, 177);
+        button.ForeColor = Color.White;
+        button.Padding = new Padding(9, 4, 9, 4);
+        return button;
+    }
+
+    private void CheckGuide()
+    {
+        LoadSharedImages(plan, false);
+        using (var review = new Automation(plan, null, true, message => { })) { }
+        SetStatus("현재 켜진 옵션의 필수 설정을 확인했어요. 실제 감지는 LD 화면에서 확인하세요.", true);
+    }
+
+    private void OpenCaptureTools(Control settings, Control tools)
+    {
+        using (var window = new Form { Text = "이미지 비교 도구", StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(890, 600), Font = Font })
+        {
+            var pane = Rows(39, -1);
+            pane.Padding = new Padding(10);
+            pane.Controls.Add(settings, 0, 0);
+            pane.Controls.Add(tools, 0, 1);
+            window.Controls.Add(pane);
+            try { window.ShowDialog(TopLevelControl); }
+            finally { pane.Controls.Remove(settings); pane.Controls.Remove(tools); }
         }
     }
 
@@ -691,8 +699,109 @@ internal sealed class MainWindow : Form
         finally { EndWork(); }
     }
 
+    private static readonly HashSet<IntPtr> ActiveLdWindows = new HashSet<IntPtr>();
+    private IntPtr ldWindow;
+    private uint ldPid;
+    private void SelectLdHost()
+    {
+        var choices = Desktop.Windows(Handle).Where(w => LdHostKey.VerifiedProcess(w.Handle) != 0).ToArray();
+        if (choices.Length == 0) { SetStatus("열려 있는 LD 창을 찾지 못했어요.",true); return; }
+        using (var picker = new Form { Text = Device.Caption + "에 대응하는 LD 창을 선택하세요", Font = Font,
+            ClientSize = new Size(560,300), StartPosition = FormStartPosition.CenterParent })
+        {
+            var list = new ListBox { Dock = DockStyle.Fill };
+            list.Items.AddRange(choices);
+            var ok = new Button { Text = "이 창에만 신호 보내기", Dock = DockStyle.Bottom, Height = 40 };
+            ok.Click += (s,e) => { if(list.SelectedItem != null) picker.DialogResult = DialogResult.OK; };
+            picker.Controls.Add(list);
+            picker.Controls.Add(ok);
+            if (picker.ShowDialog(TopLevelControl) != DialogResult.OK) return;
+            var chosen = (Desktop.Target)list.SelectedItem;
+            ldWindow = chosen.Handle;
+            ldPid = LdHostKey.VerifiedProcess(ldWindow);
+            SetStatus("신호 대상: " + chosen.Title + " · 창을 다시 열면 재선택하세요.",true);
+        }
+    }
+
+    private async Task RunLdSignals()
+    {
+        CancellationToken token = default(CancellationToken);
+        bool started = false, claimed = false;
+        LdSignalWatcher watcher = null;
+        bool dry = !actual.Checked;
+        IntPtr target = ldWindow;
+        uint pid = ldPid;
+        try
+        {
+            LoadSharedImages(plan,true);
+            watcher = new LdSignalWatcher(plan);
+            if (!dry)
+            {
+                if (pid == 0 || LdHostKey.VerifiedProcess(target) != pid)
+                    throw new InvalidOperationException("실제 신호를 보내기 전에 이 LD의 창을 선택하세요.");
+                if (!ActiveLdWindows.Add(target)) throw new InvalidOperationException("이미 다른 탭이 이 LD 창에 신호를 보내고 있어요.");
+                claimed = true;
+            }
+            token = BeginWork();
+            started = true;
+            if (ActivityChanged != null) ActivityChanged(true);
+            Func<string,Task> send = async key =>
+            {
+                if (!dry) await LdHostKey.Send(target,pid,key,token);
+                SetStatus((dry ? "미리보기 · 신호 미전송: " : "LD 키 신호 요청: ") + key,true);
+                await Task.Delay(180,token);
+            };
+            if (dry)
+            {
+                SetStatus("설정 확인 완료. 실제 키를 보내거나 녹화를 실행하지 않았어요.",true);
+                }
+            int misses = 0;
+            while (!dry && !token.IsCancellationRequested && watcher.Cycle.State != LdSignalCycle.Stage.Halt)
+            {
+                Bitmap shot = null;
+                try { shot = await Device.Capture(token); }
+                catch (InvalidOperationException error)
+                {
+                    watcher.Cycle.LostFrame();
+                    if (++misses >= 3) throw new InvalidOperationException("연속 캡처 실패로 중지: " + error.Message);
+                }
+                if (shot == null) { await Task.Delay(750,token); continue; }
+                misses = 0;
+                var before = watcher.Cycle.State;
+                using (shot) await watcher.Tick(shot,token,send);
+                if (before != watcher.Cycle.State)
+                {
+                    var steps = new[] { "시작", "마을 도착 확인 중", "물약 구매 완료 확인 중", "사냥터 이동 중 · PK 감시", "사냥 중 · 설정한 조건 감시", "마을 대기 후 이동만 재시도", "중지" };
+                    SetStatus(steps[(int)watcher.Cycle.State],true);
+                }
+                if (watcher.Cycle.State != LdSignalCycle.Stage.Halt) await Task.Delay(750,token);
+            }
+            if (watcher.Cycle.Error != null) SetStatus(watcher.Cycle.Error,true);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { SetStatus(error.Message,true); }
+        try
+        {
+            if (watcher != null)
+            {
+                if (!dry && claimed && watcher.Cycle.RunningRecording != null && LdHostKey.Supported(plan.SignalKeys.Stop))
+                {
+                    try { await LdHostKey.Send(target,pid,plan.SignalKeys.Stop,CancellationToken.None); }
+                    catch (Exception error) { SetStatus("LD 녹화 중지도 확인하세요: " + error.Message,true); }
+                }
+                watcher.Dispose();
+            }
+        }
+        finally
+        {
+            if (claimed) ActiveLdWindows.Remove(target);
+            if (started) { EndWork(); if (!closing && ActivityChanged != null) ActivityChanged(false); }
+        }
+    }
+
     private async Task Run(bool monitor)
     {
+        if (Device != null && monitor) { await RunLdSignals(); return; }
         var target = windows.SelectedItem as Desktop.Target;
         if (Device != null && monitor)
         {

@@ -36,6 +36,12 @@ public sealed class CombatOptions
 {
     public bool Heal, HpReturn, Death, Stuck, UseStateMachine;
     public bool UsePurchaseRecording;
+    public bool WatchUnexpectedTown, GuardReturn, RotateHuntList;
+    public int UnexpectedTownMinutes = 5, ReturnGuardSeconds = 90, HuntListScrolls;
+    public string ReturnHitImage, HuntListOpenImage, HuntListVisibleImage;
+    public ScreenArea HuntListArea;
+    public string[] HuntListNames = new string[LdPlan.RouteCount];
+    internal bool AdvancedRecovery { get { return WatchUnexpectedTown || GuardReturn || RotateHuntList; } }
     public string PurchaseRecordingName;
     public List<LdAction> PurchaseRecording = new List<LdAction>();
     public int PurchaseConfirmSeconds = 30;
@@ -70,7 +76,7 @@ public sealed class CombatOptions
         }
     }
 
-    internal bool Active { get { return Heal || HpReturn || Death || Stuck || UseStateMachine || RecordingRecovery || HasSupplyChecks || (Daily != null && Daily.Active); } }
+    internal bool Active { get { return Heal || HpReturn || Death || Stuck || UseStateMachine || RecordingRecovery || HasSupplyChecks || AdvancedRecovery || (Daily != null && Daily.Active); } }
 
     internal static string ImagePath(string path)
     {
@@ -87,7 +93,8 @@ internal sealed class SharedJudgmentImages
     private static readonly string[] CombatFields = {
         "HudImage", "ReturnConfirmButton", "TownImage", "PkImage", "DeathImage", "ReviveButton", "RevivedImage",
         "PotionImage", "ShopButton", "PotionItem", "BuyButton", "PurchaseConfirmButton", "BoughtImage",
-        "HuntingActiveImage", "StartHuntButton", "RecoveryPopup", "DisconnectImage", "ReconnectButton" };
+        "HuntingActiveImage", "StartHuntButton", "RecoveryPopup", "DisconnectImage", "ReconnectButton",
+        "ReturnHitImage", "HuntListOpenImage", "HuntListVisibleImage" };
     private static readonly string[] DailyFields = { "Menu", "Action", "Confirm", "Done", "Close" };
 
     private static string Key(LdPlan plan, int index)
@@ -140,6 +147,9 @@ internal sealed class SharedJudgmentImages
             string key = "arrival:" + (i + 1);
             if (apply) o.HuntImages[i] = Get(fields, key);
             else Put(fields, key, o.HuntImages[i]);
+            string menuKey = "route-menu:" + (i + 1);
+            if (apply) o.HuntListNames[i] = Get(fields, menuKey);
+            else Put(fields, menuKey, o.HuntListNames[i]);
         }
         for (int i = 0; i < plan.Rules.Count; i++)
         {
@@ -455,6 +465,22 @@ internal static class CombatRules
     private static void AddWait(List<LdAction> actions, int minutes)
     {
         if (minutes > 0) actions.Add(Act("wait", (minutes * 60000).ToString(CultureInfo.InvariantCulture)));
+    }
+
+    internal static List<LdAction> GuardReturnActions(CombatOptions options)
+    {
+        Need(options.TownImage, "마을 도착 PNG");
+        var steps = new List<LdAction> { Slot(options, options.ReturnSlot, options.ReturnType) };
+        if (!String.IsNullOrWhiteSpace(options.ReturnConfirmButton)) steps.Add(Act("imageTap", options.ReturnConfirmButton));
+        steps.Add(Act("waitImage", options.TownImage));
+        return steps;
+    }
+
+    internal static List<LdAction> UnexpectedTownActions(CombatOptions options)
+    {
+        var actions = new List<LdAction>();
+        if (options.RecordingRecovery) AddPurchaseRecording(actions, options);
+        return actions;
     }
 
     private static List<LdAction> RecoveryReturn(CombatOptions options)
