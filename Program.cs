@@ -794,6 +794,7 @@ internal sealed class MainWindow : Form
             {
                 await watcher.WaitForNextFrame(token);
                 Bitmap shot = null;
+                var frameAge = Stopwatch.StartNew();
                 try { shot = await Device.Capture(token); }
                 catch (InvalidOperationException error)
                 {
@@ -801,12 +802,20 @@ internal sealed class MainWindow : Form
                     if (++misses >= 3) throw new InvalidOperationException("연속 캡처 실패로 중지: " + error.Message);
                 }
                 if (shot == null) { await Task.Delay(750,token); continue; }
-                misses = 0;
                 var before = watcher.Cycle.State;
-                using (shot) await watcher.Tick(shot,token,send);
+                bool fresh;
+                using (shot) fresh = await watcher.Tick(shot, frameAge, token, send);
+                if (!fresh)
+                {
+                    if (++misses >= 3) throw new InvalidOperationException("연속 캡처 또는 판정 지연으로 중지: 8초 넘은 화면은 사용하지 않습니다.");
+                    SetStatus("오래된 화면을 버렸어요. 새 화면을 기다립니다.", true);
+                    await Task.Delay(750, token);
+                    continue;
+                }
+                misses = 0;
                 if (before != watcher.Cycle.State)
                 {
-                    var steps = new[] { "시작", "마을 도착 확인 중", "물약 구매 완료 확인 중", "사냥터 이동 중 · PK 감시", "사냥 중 · 설정한 조건 감시", "마을 대기 후 이동만 재시도", "중지" };
+                    var steps = new[] { "시작", "마을 도착 확인 중", "물약 구매 완료 확인 중", "사냥터 이동 중 · PK 감시", "사냥 중 · 설정한 조건 감시", "마을 대기 후 이동만 재시도", "중지", "도착 확인 · 자동사냥 진행 확인 중" };
                     SetStatus(steps[(int)watcher.Cycle.State],true);
                 }
                 if (watcher.Cycle.State != LdSignalCycle.Stage.Halt) await Task.Delay(750,token);

@@ -6,3 +6,6 @@
 *.tmp
 *.user
 *.pdb
+
+/tests/bin/
+/tests/obj/

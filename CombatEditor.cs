@@ -478,8 +478,10 @@ internal sealed class CombatEditor : Form
         Add(native, LabelFor("시작하면 마을로 귀환", 156), SignalKey("귀환 키", keys.Return, v => keys.Return = v));
         ImageField(native, "마을 도착", () => settings.TownImage, p => settings.TownImage = p, after:
             new Control[] { SignalKey("구매 재생 키", keys.Purchase, v => keys.Purchase = v) });
-        Add(native, LabelFor("구매 완료를 확인하면 사냥터 이동 키를 보냅니다."));
+        Add(native, LabelFor("새 구매 완료 및 감시 중인 소모품 상태를 확인한 뒤 이동합니다."));
         ImageField(native, "물약 구매 완료", () => settings.BoughtImage, p => settings.BoughtImage = p);
+        ImageField(native, "자동사냥 진행 확인", () => settings.HuntingActiveImage, p => settings.HuntingActiveImage = p);
+        Add(native, LabelFor("이동 녹화에 자동사냥 시작을 포함하세요. 도착과 진행 확인은 각각 다른 PNG를 씁니다."));
         var signalRandom = Toggle("등록한 사냥터 랜덤 순환", keys.Random, v => keys.Random = v);
         Add(native, signalRandom, LabelFor("고정 선택: 사냥터 " + plan.Route + "번"));
         for (int i = 0; i < plan.AvailableRoutes; i++)
@@ -498,8 +500,8 @@ internal sealed class CombatEditor : Form
         Add(native, watchPk);
         var guard = Toggle("이동 중 PK면 녹화 중지 후 귀환", keys.Guard, v => keys.Guard = v);
         Add(native,guard);
-        ImageField(native, "PK 판정", () => settings.PkImage, p => settings.PkImage = p, after:
-            new Control[] { SignalKey("녹화 중지 키", keys.Stop, v => keys.Stop = v) });
+        Add(native, SignalKey("녹화 중지 키", keys.Stop, v => keys.Stop = v));
+        ImageField(native, "PK 판정", () => settings.PkImage, p => settings.PkImage = p);
         var pkRow = native.Controls[native.Controls.Count - 1];
         Action updatePk = () => pkRow.Visible = watchPk.Checked || guard.Checked; watchPk.CheckedChanged += (s,e) => updatePk(); guard.CheckedChanged += (s,e) => updatePk(); updatePk();
         Add(native, LabelFor("PK 귀환 후 이동 재시도"),
